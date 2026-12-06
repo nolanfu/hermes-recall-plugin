@@ -1,7 +1,8 @@
 """reasoning_recall: lets a Hermes agent recall why it sent a past message.
 
-Step 1 (this version): record each turn's reasoning, tool calls and final text into
-``<hermes home>/plugin-data/reasoning_recall/reasoning_recall.db``.
+Records each turn's reasoning, tool calls and final text into
+``<hermes home>/plugin-data/reasoning_recall/reasoning_recall.db`` and exposes the
+``recall_reasoning`` tool, scoped to the current chat.
 
 Settings (``plugins.entries.reasoning_recall.settings`` in config.yaml):
   platforms:       platforms to record (default: [telegram])
@@ -12,6 +13,8 @@ from __future__ import annotations
 
 import logging
 
+from . import schemas
+from .recall import Recall
 from .recorder import DEFAULT_PLATFORMS, Recorder
 from .store import StoreRegistry
 
@@ -37,6 +40,12 @@ def register(ctx):
 
     recorder = Recorder(store_getter=_registry.get, platforms=platforms, redact=redact)
     ctx.register_hook("post_llm_call", recorder.on_post_llm_call)
+
+    recall = Recall(store_getter=_registry.get)
+    ctx.register_tool(name="recall_reasoning", toolset="reasoning_recall",
+                      schema=schemas.RECALL_REASONING, handler=recall.handle,
+                      description="Recall the reasoning behind your past replies in this chat",
+                      default_platforms=tuple(DEFAULT_PLATFORMS))
 
     try:
         days = ctx.get_config("retention_days", DEFAULT_RETENTION_DAYS)

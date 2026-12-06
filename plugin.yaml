@@ -2,5 +2,7 @@ name: reasoning_recall
 version: 0.1.0
 description: Records each turn's reasoning so the agent can later recall why it sent a message.
 author: nolanfu
+provides_tools:
+  - recall_reasoning
 provides_hooks:
   - post_llm_call

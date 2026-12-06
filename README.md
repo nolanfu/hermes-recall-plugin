@@ -10,7 +10,7 @@ a small core patch (the `final_delivered` event) lives on the `nolanfu/hermes-ag
 | Step | What | State |
 |---|---|---|
 | 1 | Record each turn's reasoning (`post_llm_call`) | **done** |
-| 2 | `recall_reasoning` tool with `last_n` / `query` | todo |
+| 2 | `recall_reasoning` tool with `last_n` / `query` / `message_id` | **done** |
 | 3 | Link Telegram message IDs (needs core patch) | todo |
 | 4 | Reply-to hint (`pre_gateway_dispatch`) | todo |
 | 5 | Optional `<rationale>` block | todo |
@@ -29,6 +29,22 @@ After every successful turn on a recorded platform (default: Telegram), one row 
 
 Tool args, tool results, inbound text and the reply go through Hermes's redactor
 (`ctx.redact_text`). Reasoning is already redacted by Hermes before the hook sees it.
+
+## The `recall_reasoning` tool
+
+Always scoped to the current platform and chat: a valid ID from another chat returns nothing.
+
+| Argument | Behavior |
+|---|---|
+| `message_id` | The turn behind one of the agent's replies (any chunk, once step 3 links IDs), or the turn for a message it was answering or chose not to answer |
+| `last_n` (1-10) | The agent's last N turns in this chat, newest first. Default 1 |
+| `query` | Full-text search over reply text, rationale and the inbound message |
+| `include_silent` | With `last_n` / `query`, also return silent turns |
+| `detail` | `brief` (default, reasoning capped at 1,500 chars) or `full` (every step with tool calls, 6,000-char cap) |
+
+Hermes's Tool Search defers plugin tools by default, so the model first finds
+`recall_reasoning` through `tool_search` (two extra calls per lookup). Set
+`tools.tool_search.enabled: off` to keep every tool loaded if that gets in the way.
 
 ## Install (dev)
 
