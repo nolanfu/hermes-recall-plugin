@@ -11,7 +11,7 @@ a small core patch (the `final_delivered` event) lives on the `nolanfu/hermes-ag
 |---|---|---|
 | 1 | Record each turn's reasoning (`post_llm_call`) | **done** |
 | 2 | `recall_reasoning` tool with `last_n` / `query` / `message_id` | **done** |
-| 3 | Link Telegram message IDs (needs core patch) | todo |
+| 3 | Link Telegram message IDs (needs the `final_delivered` core patch on the fork) | **done** |
 | 4 | Reply-to hint (`pre_gateway_dispatch`) | todo |
 | 5 | Optional `<rationale>` block | todo |
 

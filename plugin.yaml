@@ -6,3 +6,4 @@ provides_tools:
   - recall_reasoning
 provides_hooks:
   - post_llm_call
+  - gateway_platform_event
