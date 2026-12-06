@@ -231,8 +231,16 @@ def build_trace(history: list, *, user_message: Any = None, assistant_response: 
     return trace
 
 
+# Zero-width and other invisible characters a model may send instead of the silence marker.
+_INVISIBLE_RE = re.compile(r"[\s\u200b\u200c\u200d\u2060\ufeff\u00ad]+")
+
+
 def is_silence(response: Any) -> bool:
-    """True when the final reply is exactly a silence marker (the agent chose not to answer)."""
+    """True when the agent chose not to answer: the final reply is exactly a silence marker, or
+    it is non-empty but holds only invisible characters (Claude sometimes sends a lone
+    zero-width space instead of ``[SILENT]``; Hermes delivers that as an invisible message)."""
+    if isinstance(response, str) and response and not _INVISIBLE_RE.sub("", response):
+        return True
     try:
         from gateway.response_filters import is_intentional_silence_response
         return bool(is_intentional_silence_response(response))

@@ -135,6 +135,9 @@ def test_silence_markers():
     assert not is_silence("I'll stay SILENT on that.")
     assert not is_silence("")
     assert not is_silence(None)
+    assert is_silence("\u200b")          # seen live: Claude replied with a lone zero-width space
+    assert is_silence(" \u200b\ufeff ")
+    assert not is_silence("\u200bhi")
 
 
 def test_summary_model_names():

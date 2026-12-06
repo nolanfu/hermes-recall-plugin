@@ -58,10 +58,14 @@ sqlite3 ~/.hermes/plugin-data/reasoning_recall/reasoning_recall.db \
 
 ## Notes
 
-- **Claude thinks adaptively.** With Claude 4.6+ Hermes requests adaptive thinking, so the
-  model often skips thinking on easy turns and on tool-call steps. Those turns record
-  `reasoning_kind = none`. Raise `agent.reasoning_effort`, or use the `<rationale>` option
-  (step 5), if too many turns come back empty.
+- **Set `agent.reasoning_effort` or nothing gets recorded on Claude.** Hermes's default is
+  empty, and then it sends no thinking parameter to Anthropic, so Claude doesn't think at all
+  (seen live on v0.23.6: 5 of 5 gateway turns had no reasoning). Set e.g.
+  `agent.reasoning_effort: medium`. Even then Claude thinks adaptively and often skips easy
+  turns and tool-call steps; those record `reasoning_kind = none`. The `<rationale>` option
+  (step 5) covers that.
+- A reply that is only invisible characters (Claude sometimes sends a lone zero-width space
+  instead of `[SILENT]`) is recorded as `silent`.
 - The hook reads the chat from Hermes's session context, so the plugin must run
   in-process (the default `plugins.isolation`), not in the plugin host.
 
