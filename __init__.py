@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 
 from . import schemas
+from .hinter import Hinter
 from .linker import Linker
 from .recall import Recall
 from .recorder import DEFAULT_PLATFORMS, Recorder
@@ -44,6 +45,9 @@ def register(ctx):
 
     linker = Linker(store_getter=_registry.get, platforms=platforms)
     ctx.register_hook("gateway_platform_event", linker.on_platform_event)
+
+    hinter = Hinter(store_getter=_registry.get, platforms=platforms)
+    ctx.register_hook("pre_gateway_dispatch", hinter.on_pre_gateway_dispatch)
 
     recall = Recall(store_getter=_registry.get)
     ctx.register_tool(name="recall_reasoning", toolset="reasoning_recall",

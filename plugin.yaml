@@ -7,3 +7,4 @@ provides_tools:
 provides_hooks:
   - post_llm_call
   - gateway_platform_event
+  - pre_gateway_dispatch
