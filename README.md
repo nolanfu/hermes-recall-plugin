@@ -1,0 +1,94 @@
+# reasoning_recall (Hermes plugin)
+
+Lets a Hermes agent recall *why* it sent a past message. Built against Hermes Agent **v0.23.6**.
+
+Design: see the plan doc "Plan: Reasoning recall for Hermes Agent". This repo is the plugin;
+a small core patch (the `final_delivered` event) lives on the `nolanfu/hermes-agent` fork.
+
+## Status
+
+| Step | What | State |
+|---|---|---|
+| 1 | Record each turn's reasoning (`post_llm_call`) | **done** |
+| 2 | `recall_reasoning` tool with `last_n` / `query` / `message_id` | **done** |
+| 3 | Link Telegram message IDs (needs core patch) | todo |
+| 4 | Reply-to hint (`pre_gateway_dispatch`) | todo |
+| 5 | Optional `<rationale>` block | todo |
+
+## What step 1 records
+
+After every successful turn on a recorded platform (default: Telegram), one row goes into
+`<hermes home>/plugin-data/reasoning_recall/reasoning_recall.db` (profile-scoped):
+
+- chat, thread, session key/id, the inbound message ID and text, the actor
+- every assistant step of the turn, in order: reasoning, tool calls (args capped at 300
+  chars) with a result preview (200 chars), and step text
+- final reply text, model, and `reasoning_kind`: `full` (open-weight traces), `summary`
+  (Claude / OpenAI summaries), or `none`
+- `status`: `pending` (a reply was produced) or `silent` (the agent answered `[SILENT]`)
+
+Tool args, tool results, inbound text and the reply go through Hermes's redactor
+(`ctx.redact_text`). Reasoning is already redacted by Hermes before the hook sees it.
+
+## The `recall_reasoning` tool
+
+Always scoped to the current platform and chat: a valid ID from another chat returns nothing.
+
+| Argument | Behavior |
+|---|---|
+| `message_id` | The turn behind one of the agent's replies (any chunk, once step 3 links IDs), or the turn for a message it was answering or chose not to answer |
+| `last_n` (1-10) | The agent's last N turns in this chat, newest first. Default 1 |
+| `query` | Full-text search over reply text, rationale and the inbound message |
+| `include_silent` | With `last_n` / `query`, also return silent turns |
+| `detail` | `brief` (default, reasoning capped at 1,500 chars) or `full` (every step with tool calls, 6,000-char cap) |
+
+Hermes's Tool Search defers plugin tools by default, so the model first finds
+`recall_reasoning` through `tool_search` (two extra calls per lookup). Set
+`tools.tool_search.enabled: off` to keep every tool loaded if that gets in the way.
+
+## Install (dev)
+
+```bash
+git clone https://github.com/nolanfu/hermes-recall-plugin ~/.hermes/plugins/reasoning_recall
+hermes plugins enable reasoning_recall
+hermes plugins doctor ~/.hermes/plugins/reasoning_recall
+```
+
+Optional settings in `config.yaml`:
+
+```yaml
+plugins:
+  entries:
+    reasoning_recall:
+      settings:
+        platforms: [telegram]   # platforms to record
+        retention_days: 90      # prune older turns at startup; 0 keeps everything
+```
+
+Check what was recorded:
+
+```bash
+sqlite3 ~/.hermes/plugin-data/reasoning_recall/reasoning_recall.db \
+  'select status, reasoning_kind, length(trace_json), substr(final_text,1,60) from turns order by created_at desc limit 10'
+```
+
+## Notes
+
+- **Set `agent.reasoning_effort` or nothing gets recorded on Claude.** Hermes's default is
+  empty, and then it sends no thinking parameter to Anthropic, so Claude doesn't think at all
+  (seen live on v0.23.6: 5 of 5 gateway turns had no reasoning). Set e.g.
+  `agent.reasoning_effort: medium`. Even then Claude thinks adaptively and often skips easy
+  turns and tool-call steps; those record `reasoning_kind = none`. The `<rationale>` option
+  (step 5) covers that.
+- A reply that is only invisible characters (Claude sometimes sends a lone zero-width space
+  instead of `[SILENT]`) is recorded as `silent`.
+- The hook reads the chat from Hermes's session context, so the plugin must run
+  in-process (the default `plugins.isolation`), not in the plugin host.
+
+## Tests
+
+No Hermes install needed:
+
+```bash
+python -m pytest -c tests/pytest.ini tests
+```
