@@ -8,3 +8,4 @@ provides_hooks:
   - post_llm_call
   - gateway_platform_event
   - pre_gateway_dispatch
+  - transform_llm_output

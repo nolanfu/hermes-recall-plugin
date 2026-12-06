@@ -16,6 +16,7 @@ import logging
 from . import schemas
 from .hinter import Hinter
 from .linker import Linker
+from .rationale import RationaleStash, make_transform
 from .recall import Recall
 from .recorder import DEFAULT_PLATFORMS, Recorder
 from .store import StoreRegistry
@@ -40,7 +41,12 @@ def register(ctx):
         except Exception:
             return text
 
-    recorder = Recorder(store_getter=_registry.get, platforms=platforms, redact=redact)
+    stash = RationaleStash()
+    # Always strip <rationale> blocks (harmless when the SOUL line is off); keep gateway streaming
+    # off, since a streamed reply reaches the chat before this transform runs.
+    ctx.register_hook("transform_llm_output", make_transform(stash))
+    recorder = Recorder(store_getter=_registry.get, platforms=platforms, redact=redact,
+                        rationale_stash=stash)
     ctx.register_hook("post_llm_call", recorder.on_post_llm_call)
 
     linker = Linker(store_getter=_registry.get, platforms=platforms)
