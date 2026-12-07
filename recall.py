@@ -84,9 +84,9 @@ class Recall:
             like = f"%{query.strip()}%"
             return _rows(store.conn.execute(
                 f"SELECT {_COLS} FROM turns t WHERE t.platform = ? AND t.chat_id = ? AND t.status IN ({marks}) "
-                "AND (t.final_text LIKE ? OR t.inbound_text LIKE ? OR t.rationale LIKE ?) "
+                "AND (t.final_text LIKE ? OR t.inbound_text LIKE ? OR t.rationale LIKE ? OR t.notes_text LIKE ?) "
                 "ORDER BY t.created_at DESC LIMIT ?",
-                (platform, chat_id, *statuses, like, like, like, QUERY_LIMIT)))
+                (platform, chat_id, *statuses, like, like, like, like, QUERY_LIMIT)))
 
     def sent_ids(self, store: Store, turn_id: str) -> list[str]:
         with store.lock:
@@ -117,6 +117,9 @@ class Recall:
         }
         if row.get("rationale"):
             out["rationale"] = row["rationale"]
+        if row.get("notes_text"):
+            notes = store.notes_for_turns([row["turn_id"]]).get(row["turn_id"]) or []
+            out["private_notes"] = [n["text"] for n in notes] or [row["notes_text"]]
         if detail == "full":
             out["steps"] = self._full_steps(steps)
         else:

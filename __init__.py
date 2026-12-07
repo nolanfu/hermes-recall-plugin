@@ -1,23 +1,29 @@
-"""reasoning_recall: lets a Hermes agent recall why it sent a past message.
+"""reasoning_recall: lets a Hermes agent recall why it sent a past message, and keep private notes.
 
 Records each turn's reasoning, tool calls and final text into
 ``<hermes home>/plugin-data/reasoning_recall/reasoning_recall.db`` and exposes the
-``recall_reasoning`` tool, scoped to the current chat.
+``recall_reasoning`` tool, scoped to the current chat. ``<note>`` blocks in a reply are stripped
+before anyone sees it and put back next to that reply in every later request (``reinsert.py``).
+``hermes notes`` lists them.
 
 Settings (``plugins.entries.reasoning_recall.settings`` in config.yaml):
   platforms:       platforms to record (default: [telegram])
   retention_days:  delete turns older than this on startup (default: 90; 0 keeps everything)
+  hold_stream:     deliver only the final, note-stripped reply: no token streaming and no interim
+                   "commentary" messages between tool calls (default: true). Turning it off lets a
+                   note in streamed or interim text reach the chat.
 """
 
 from __future__ import annotations
 
 import logging
 
-from . import schemas
+from . import cli, schemas
 from .hinter import Hinter
 from .linker import Linker
-from .rationale import RationaleStash, make_transform
+from .notes import OutputStash, make_transform
 from .recall import Recall
+from .reinsert import Reinserter
 from .recorder import DEFAULT_PLATFORMS, Recorder
 from .store import StoreRegistry
 
@@ -41,13 +47,19 @@ def register(ctx):
         except Exception:
             return text
 
-    stash = RationaleStash()
-    # Always strip <rationale> blocks (harmless when the SOUL line is off); keep gateway streaming
-    # off, since a streamed reply reaches the chat before this transform runs.
-    ctx.register_hook("transform_llm_output", make_transform(stash))
+    stash = OutputStash()
+    # Strip <note> and <rationale> blocks before the reply is stored or sent. hold_stream makes
+    # Hermes deliver only the rewritten final (no token streaming, no interim commentary), so a
+    # note can't reach the chat before this transform runs.
+    hold = ctx.get_config("hold_stream", True)
+    ctx.register_hook("transform_llm_output", make_transform(stash),
+                      hold_stream=hold is not False and str(hold).lower() not in ("false", "off", "0", "no"))
     recorder = Recorder(store_getter=_registry.get, platforms=platforms, redact=redact,
-                        rationale_stash=stash)
+                        output_stash=stash)
     ctx.register_hook("post_llm_call", recorder.on_post_llm_call)
+
+    reinserter = Reinserter(store_getter=_registry.get, platforms=platforms)
+    ctx.register_middleware("llm_request", reinserter.on_llm_request)
 
     linker = Linker(store_getter=_registry.get, platforms=platforms)
     ctx.register_hook("gateway_platform_event", linker.on_platform_event)
@@ -60,6 +72,13 @@ def register(ctx):
                       schema=schemas.RECALL_REASONING, handler=recall.handle,
                       description="Recall the reasoning behind your past replies in this chat",
                       default_platforms=tuple(DEFAULT_PLATFORMS))
+
+    try:
+        ctx.register_cli_command("notes", help="List the agent's private notes for a chat",
+                                 setup_fn=cli.setup_parser, handler_fn=cli.handle,
+                                 description=cli.DESCRIPTION)
+    except Exception:
+        logger.debug("reasoning_recall: CLI command not registered", exc_info=True)
 
     try:
         days = ctx.get_config("retention_days", DEFAULT_RETENTION_DAYS)

@@ -59,3 +59,50 @@ def test_reopen_is_idempotent(tmp_path):
     s1.conn.close()
     s2 = open_store(p)
     assert s2.get_turn("a") is not None
+
+
+def test_migrates_schema_1_db(tmp_path):
+    """A DB from plugin 0.1 (schema 1) gains reply_hash/notes_text, the notes table, and an FTS
+    index that covers notes, with existing rows still searchable."""
+    import sqlite3
+    from reasoning_recall import store as st
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(str(path))
+    v1 = (st._SCHEMA.replace(",\n  reply_hash     TEXT,\n  notes_text     TEXT\n);", "\n);", 1)
+          .split("CREATE TABLE IF NOT EXISTS notes")[0])
+    conn.executescript(v1)
+    conn.executescript("""
+CREATE VIRTUAL TABLE turns_fts USING fts5(final_text, rationale, inbound_text, content='turns', content_rowid='rowid');
+CREATE TRIGGER turns_ai AFTER INSERT ON turns BEGIN
+  INSERT INTO turns_fts(rowid, final_text, rationale, inbound_text) VALUES (new.rowid, new.final_text, new.rationale, new.inbound_text);
+END;
+""")
+    assert "notes_text" not in {r[1] for r in conn.execute("PRAGMA table_info(turns)")}
+    conn.execute("INSERT INTO turns (turn_id, platform, chat_id, created_at, final_text, status) "
+                 "VALUES ('old', 'telegram', '-1', 1.0, 'legacy reply about bananas', 'pending')")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+
+    s = st.open_store(path)
+    cols = {r[1] for r in s.conn.execute("PRAGMA table_info(turns)")}
+    assert {"reply_hash", "notes_text"} <= cols
+    assert s.conn.execute("PRAGMA user_version").fetchone()[0] == st.SCHEMA_VERSION
+    hits = s.conn.execute("SELECT rowid FROM turns_fts WHERE turns_fts MATCH 'bananas'").fetchall()
+    assert len(hits) == 1
+    s.insert_turn({"turn_id": "new", "platform": "telegram", "chat_id": "-1", "created_at": 2.0,
+                   "final_text": "hi", "notes_text": "remember the mangoes", "status": "pending"},
+                  [{"turn_id": "new", "idx": 0, "text": "remember the mangoes", "created_at": 2.0}])
+    assert s.conn.execute("SELECT count(*) FROM turns_fts WHERE turns_fts MATCH 'mangoes'").fetchone()[0] == 1
+    # Reopening a migrated DB is a no-op.
+    s.conn.close()
+    s2 = st.open_store(path)
+    assert s2.conn.execute("SELECT count(*) FROM turns_fts WHERE turns_fts MATCH 'mangoes OR bananas'").fetchone()[0] == 2
+
+
+def test_prune_removes_notes(store):
+    store.insert_turn({"turn_id": "a", "platform": "telegram", "chat_id": "-1", "created_at": 1.0,
+                       "status": "pending"},
+                      [{"turn_id": "a", "idx": 0, "text": "n", "created_at": 1.0}])
+    assert store.prune(1, now=10 * 86400) == 1
+    assert store.conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 0

@@ -7,6 +7,7 @@ import time
 import uuid
 from typing import Any, Callable, Iterable, Optional
 
+from .notes import reply_hash
 from .store import Store
 from .trace import build_trace, is_silence
 
@@ -25,13 +26,13 @@ class Recorder:
                  session_env: Callable[[str, str], str] = _hermes_session_env,
                  platforms: Callable[[], Iterable[str]] = lambda: DEFAULT_PLATFORMS,
                  redact: Optional[Callable[[str], str]] = None,
-                 rationale_stash: Any = None,
+                 output_stash: Any = None,
                  clock: Callable[[], float] = time.time) -> None:
         self._store_getter = store_getter
         self._env = session_env
         self._platforms = platforms
         self._redact = redact
-        self._rationale_stash = rationale_stash
+        self._output_stash = output_stash
         self._clock = clock
 
     def _env_value(self, *names: str) -> str:
@@ -59,7 +60,9 @@ class Recorder:
 
     def _record(self, *, session_id, user_message, assistant_response, conversation_history,
                 model, platform, turn_id) -> Optional[str]:
-        rationale = self._rationale_stash.pop(session_id, turn_id) if self._rationale_stash else None
+        stashed = self._output_stash.pop(session_id, turn_id) if self._output_stash else None
+        rationale = stashed.rationale if stashed else None
+        notes = list(stashed.notes) if stashed else []
         platform = (platform or self._env_value("HERMES_SESSION_PLATFORM") or "").lower()
         allowed = {str(p).lower() for p in (self._platforms() or ())}
         if platform not in allowed:
@@ -95,9 +98,23 @@ class Recorder:
             "final_text": final_text,
             "final_uid": trace.final_uid,
             "trace_json": trace.steps,
-            "rationale": (self._redact(rationale) if self._redact else rationale) if rationale else None,
+            "rationale": self._redact_text(rationale) if rationale else None,
             "reasoning_kind": trace.reasoning_kind,
             "status": "silent" if silent else "pending",
+            # Hash of the reply exactly as Hermes persists it (after the transform, before
+            # redaction), so reinsert.py can find this message in later requests.
+            "reply_hash": reply_hash(assistant_response),
         }
-        self._store_getter().insert_turn(row)
+        notes = [self._redact_text(n) for n in notes]
+        note_rows = [{
+            "turn_id": row["turn_id"], "idx": i, "session_id": row["session_id"],
+            "session_key": row["session_key"], "platform": platform, "chat_id": chat_id,
+            "thread_id": row["thread_id"], "text": text, "created_at": row["created_at"],
+            "reply_hash": row["reply_hash"],
+        } for i, text in enumerate(notes)]
+        row["notes_text"] = "\n\n".join(notes) or None
+        self._store_getter().insert_turn(row, note_rows)
         return row["turn_id"]
+
+    def _redact_text(self, text: str) -> str:
+        return self._redact(text) if self._redact else text

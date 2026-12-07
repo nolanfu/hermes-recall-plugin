@@ -1,6 +1,6 @@
 name: reasoning_recall
-version: 0.1.0
-description: Records each turn's reasoning so the agent can later recall why it sent a message.
+version: 0.2.0
+description: Records each turn's reasoning so the agent can later recall why it sent a message, and keeps the agent's private notes.
 author: nolanfu
 provides_tools:
   - recall_reasoning
@@ -9,3 +9,7 @@ provides_hooks:
   - gateway_platform_event
   - pre_gateway_dispatch
   - transform_llm_output
+provides_middleware:
+  - llm_request
+provides_cli_commands:
+  - notes
