@@ -1,0 +1,5 @@
+# Shell scripts must keep LF endings even on a Windows checkout (Git Bash, WSL, and the
+# --setup upload all run them with bash).
+*.sh            text eol=lf
+scripts/deploy  text eol=lf
+*.cmd           text eol=crlf
