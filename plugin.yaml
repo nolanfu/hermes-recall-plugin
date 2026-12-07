@@ -1,5 +1,5 @@
 name: reasoning_recall
-version: 0.2.0
+version: 0.3.0
 description: Records each turn's reasoning so the agent can later recall why it sent a message, and keeps the agent's private notes.
 author: nolanfu
 provides_tools:
@@ -11,5 +11,7 @@ provides_hooks:
   - transform_llm_output
 provides_middleware:
   - llm_request
+provides_commands:
+  - why
 provides_cli_commands:
   - notes

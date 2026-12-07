@@ -2,7 +2,7 @@ import json
 
 import fixtures as fx
 from conftest import FakeEnv
-from reasoning_recall.recall import BRIEF_CAP, FULL_CAP, Recall
+from reasoning_recall.recall import FULL_CAP, Recall
 from reasoning_recall.recorder import Recorder
 
 
@@ -50,39 +50,46 @@ def test_include_silent(store, env):
     first = out["results"][0]
     assert first["silent"] is True and first["reply_text"] is None
     assert first["replying_to"] == {"message_id": "12", "from": "Sam", "text": "Sam: lol"}
-    assert "banter" in first["reasoning"]
+    assert "reasoning" not in first
 
 
-def test_brief_joins_step_reasoning_and_lists_tools(store, env):
+def test_brief_lists_tools_without_reasoning(store, env):
     _, recall = seed(store, env)
     r = call(recall, last_n=1)["results"][0]
-    assert r["reasoning"] == "I should check staging health before answering."
     assert r["tools_used"] == ["terminal"]
-    assert r["reasoning_kind"] == "summary"
     assert "steps" not in r
 
 
-def test_full_detail_has_steps(store, env):
+def test_full_detail_has_steps_without_reasoning(store, env):
     _, recall = seed(store, env)
     r = call(recall, last_n=1, detail="full")["results"][0]
     assert r["steps"][0]["tool_calls"][0]["name"] == "terminal"
     assert r["steps"][1]["text"] == "Yes, staging is up."
-    assert "reasoning" not in r
+    assert all(set(s) <= {"tool_calls", "text", "truncated"} for s in r["steps"])
 
 
-def test_caps(store, env):
+def test_recorded_thinking_never_reaches_the_model(store, env):
+    """The tool result goes back to the model: no recorded thinking may be in it, at any detail."""
+    rec, recall = seed(store, env)
+    thinking = ["Friday deploys are risky", "check staging health", "banter between members"]
+    for detail in ("brief", "full"):
+        for args in ({"last_n": 10, "include_silent": True}, {"query": "Monday"}, {"message_id": "12"}):
+            raw = recall.handle({**args, "detail": detail})
+            assert not any(t in raw for t in thinking), (detail, args)
+            assert '"reasoning' not in raw
+
+
+def test_full_detail_caps(store, env):
     rec, recall = setup(store, env)
     big = [{"role": "user", "content": "q"}] + [
         {"role": "assistant", "content": "", "reasoning": "x" * 4000,
-         "tool_calls": [{"id": f"c{i}", "function": {"name": "t", "arguments": "{}"}}]} for i in range(4)
-    ] + [{"role": "assistant", "content": "done", "reasoning": "y" * 4000}]
+         "tool_calls": [{"id": f"c{i}", "function": {"name": "t", "arguments": '{"a": "' + "z" * 400 + '"}'}}]}
+        for i in range(100)
+    ] + [{"role": "assistant", "content": "done"}]
     turn(rec, env, "20", big, "done")
-    brief = call(recall, last_n=1)["results"][0]
-    assert len(brief["reasoning"]) == BRIEF_CAP
     full = call(recall, last_n=1, detail="full")["results"][0]
-    total = sum(len(s.get("reasoning") or "") for s in full["steps"])
-    assert total <= FULL_CAP
     assert full["steps"][-1] == {"truncated": True}
+    assert len(json.dumps(full["steps"])) < FULL_CAP * 4
 
 
 def test_query_matches_reply_and_inbound_text(store, env):
@@ -116,7 +123,7 @@ def test_message_id_finds_sent_reply(store, env):
 def test_message_id_finds_skipped_message(store, env):
     _, recall = seed(store, env)
     r = call(recall, message_id="12")["results"][0]
-    assert r["silent"] is True and "banter" in r["reasoning"]
+    assert r["silent"] is True and r["replying_to"]["text"] == "Sam: lol"
 
 
 def test_scoped_to_current_chat(store, env):

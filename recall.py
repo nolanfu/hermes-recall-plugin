@@ -1,4 +1,11 @@
-"""``recall_reasoning`` tool handler: look up past turns in the current chat."""
+"""``recall_reasoning`` tool handler: look up past turns in the current chat.
+
+What it returns goes back to the model, so it carries only what the agent itself wrote as output:
+the reply, its ``<rationale>`` and ``<note>`` blocks, and which tools it called. The recorded
+thinking (Claude's thinking summaries, open-weight traces) stays in the database and is never fed
+back to a model: replaying a model's reasoning to it and asking it to repeat that reasoning gets
+requests refused by Anthropic's API as duplicating model outputs. People read the full record with
+``/why`` or ``hermes notes``, which make no model call."""
 
 from __future__ import annotations
 
@@ -13,7 +20,6 @@ from .store import TURN_COLUMNS, Store
 
 logger = logging.getLogger(__name__)
 
-BRIEF_CAP = 1500
 FULL_CAP = 6000
 REPLY_CAP = 1500
 REPLYING_TO_CAP = 300
@@ -112,37 +118,31 @@ class Recall:
             },
             "silent": silent,
             "reply_text": None if silent else _cap(row.get("final_text") or "", REPLY_CAP),
-            "reasoning_kind": row.get("reasoning_kind") or "none",
-            "model": row.get("model"),
         }
         if row.get("rationale"):
             out["rationale"] = row["rationale"]
         if row.get("notes_text"):
             notes = store.notes_for_turns([row["turn_id"]]).get(row["turn_id"]) or []
             out["private_notes"] = [n["text"] for n in notes] or [row["notes_text"]]
+        tools = [c.get("name") for s in steps for c in (s.get("tool_calls") or [])]
         if detail == "full":
             out["steps"] = self._full_steps(steps)
-        else:
-            text = "\n\n".join(s.get("reasoning") or "" for s in steps if s.get("reasoning"))
-            out["reasoning"] = _cap(text, BRIEF_CAP) if text else None
-            tools = [c.get("name") for s in steps for c in (s.get("tool_calls") or [])]
-            if tools:
-                out["tools_used"] = tools
+        elif tools:
+            out["tools_used"] = tools
         return out
 
     @staticmethod
     def _full_steps(steps: list[dict]) -> list[dict]:
+        """Each step's tool calls and visible text. Never the step's reasoning."""
         budget, shaped = FULL_CAP, []
         for s in steps:
+            calls = s.get("tool_calls") or []
+            if not calls and not s.get("text"):
+                continue
             if budget <= 0:
                 shaped.append({"truncated": True})
                 break
-            reasoning = s.get("reasoning") or ""
-            if len(reasoning) > budget:
-                reasoning = _cap(reasoning, max(budget, 1))
-            budget -= len(reasoning)
-            entry: dict[str, Any] = {"reasoning": reasoning or None}
-            calls = s.get("tool_calls") or []
+            entry: dict[str, Any] = {}
             if calls:
                 entry["tool_calls"] = calls
                 budget -= sum(len(c.get("args") or "") + len(c.get("result_preview") or "") for c in calls)

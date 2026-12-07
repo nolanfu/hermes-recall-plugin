@@ -2,7 +2,8 @@
 
 Records each turn's reasoning, tool calls and final text into
 ``<hermes home>/plugin-data/reasoning_recall/reasoning_recall.db`` and exposes the
-``recall_reasoning`` tool, scoped to the current chat. ``<note>`` blocks in a reply are stripped
+``recall_reasoning`` tool, scoped to the current chat (replies, rationale, notes and tool names,
+never the recorded thinking). ``/why`` shows a turn's record in the chat with no model call. ``<note>`` blocks in a reply are stripped
 before anyone sees it and put back next to that reply in every later request (``reinsert.py``).
 ``hermes notes`` lists them.
 
@@ -26,6 +27,7 @@ from .recall import Recall
 from .reinsert import Reinserter
 from .recorder import DEFAULT_PLATFORMS, Recorder
 from .store import StoreRegistry
+from .why import ARGS_HINT, DESCRIPTION as WHY_DESCRIPTION, WhyCommand
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,13 @@ def register(ctx):
                       schema=schemas.RECALL_REASONING, handler=recall.handle,
                       description="Recall the reasoning behind your past replies in this chat",
                       default_platforms=tuple(DEFAULT_PLATFORMS))
+
+    # /why: read the record from the DB and reply directly, with no model call.
+    why = WhyCommand(store_getter=_registry.get)
+    try:
+        ctx.register_command("why", why.handle, description=WHY_DESCRIPTION, args_hint=ARGS_HINT)
+    except Exception:
+        logger.debug("reasoning_recall: /why not registered", exc_info=True)
 
     try:
         ctx.register_cli_command("notes", help="List the agent's private notes for a chat",
