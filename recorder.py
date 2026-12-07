@@ -25,11 +25,13 @@ class Recorder:
                  session_env: Callable[[str, str], str] = _hermes_session_env,
                  platforms: Callable[[], Iterable[str]] = lambda: DEFAULT_PLATFORMS,
                  redact: Optional[Callable[[str], str]] = None,
+                 rationale_stash: Any = None,
                  clock: Callable[[], float] = time.time) -> None:
         self._store_getter = store_getter
         self._env = session_env
         self._platforms = platforms
         self._redact = redact
+        self._rationale_stash = rationale_stash
         self._clock = clock
 
     def _env_value(self, *names: str) -> str:
@@ -57,6 +59,7 @@ class Recorder:
 
     def _record(self, *, session_id, user_message, assistant_response, conversation_history,
                 model, platform, turn_id) -> Optional[str]:
+        rationale = self._rationale_stash.pop(session_id, turn_id) if self._rationale_stash else None
         platform = (platform or self._env_value("HERMES_SESSION_PLATFORM") or "").lower()
         allowed = {str(p).lower() for p in (self._platforms() or ())}
         if platform not in allowed:
@@ -92,7 +95,7 @@ class Recorder:
             "final_text": final_text,
             "final_uid": trace.final_uid,
             "trace_json": trace.steps,
-            "rationale": None,
+            "rationale": (self._redact(rationale) if self._redact else rationale) if rationale else None,
             "reasoning_kind": trace.reasoning_kind,
             "status": "silent" if silent else "pending",
         }

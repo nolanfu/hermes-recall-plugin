@@ -11,9 +11,9 @@ a small core patch (the `final_delivered` event) lives on the `nolanfu/hermes-ag
 |---|---|---|
 | 1 | Record each turn's reasoning (`post_llm_call`) | **done** |
 | 2 | `recall_reasoning` tool with `last_n` / `query` / `message_id` | **done** |
-| 3 | Link Telegram message IDs (needs core patch) | todo |
-| 4 | Reply-to hint (`pre_gateway_dispatch`) | todo |
-| 5 | Optional `<rationale>` block | todo |
+| 3 | Link Telegram message IDs (needs the `final_delivered` core patch on the fork) | **done** |
+| 4 | Reply-to hint (`pre_gateway_dispatch`) | **done** |
+| 5 | Optional `<rationale>` block (`transform_llm_output`) | **done** |
 
 ## What step 1 records
 
@@ -71,6 +71,15 @@ Check what was recorded:
 sqlite3 ~/.hermes/plugin-data/reasoning_recall/reasoning_recall.db \
   'select status, reasoning_kind, length(trace_json), substr(final_text,1,60) from turns order by created_at desc limit 10'
 ```
+
+## Optional `<rationale>` block
+
+Claude's thinking summaries are often one sentence or missing. Add the "Optional: rationale"
+section of `docs/SOUL-snippet.md` to the agent's SOUL and the model ends each reply with
+`<rationale>…</rationale>`. The plugin strips it before the reply is stored or sent and saves it
+with the turn (`rationale`, searchable, returned by `recall_reasoning`). The strip is always on,
+so the block never leaks even if the SOUL line is removed later. Keep gateway streaming off
+(the default): a streamed reply reaches the chat before the strip runs.
 
 ## Notes
 
