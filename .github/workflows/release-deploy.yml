@@ -44,10 +44,20 @@ jobs:
       INPUT_COMMIT: ${{ inputs.commit }}
       INPUT_TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
+      # Not actions/checkout: this repo uses SHA-256 object names, and checkout initialises a SHA-1
+      # repo and then fails to fetch ("mismatched algorithms"). A plain clone detects the format.
+      # No working tree is needed, only main and the tags.
+      - name: Clone (refs and tags only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c http.https://github.com/.extraheader="$auth" clone --quiet --no-checkout \
+            "https://github.com/$GITHUB_REPOSITORY.git" .
+          git config http.https://github.com/.extraheader "$auth" # for the tag push
+          git rev-parse --show-object-format
 
       - name: Check the secrets are set
         env:
