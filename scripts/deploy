@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run from your PC: deploys the plugin to the Hermes droplet in one command.
+#
+#   scripts/deploy              deploy origin/main (merge your PR first)
+#   scripts/deploy <ref>        deploy a branch/tag/commit, e.g. origin/my-branch
+#   scripts/deploy --rollback   undo the last deploy (running it twice redoes it)
+#   scripts/deploy --status     what's deployed, recent deploys, gateway state
+#
+# Set HERMES_SSH to change the target (default hermes@143.198.141.230).
+set -euo pipefail
+host="${HERMES_SSH:-hermes@143.198.141.230}"
+remote_dir="${HERMES_PLUGIN_DIR:-.hermes/plugins/reasoning_recall}"
+args=""
+for a in "$@"; do args+=" $(printf '%q' "$a")"; done
+exec ssh "$host" "bash $remote_dir/scripts/deploy-remote.sh$args"
