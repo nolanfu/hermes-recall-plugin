@@ -1,0 +1,136 @@
+# Release and deploy the plugin to the droplet. Manual only: Actions tab, "Release and deploy",
+# "Run workflow" (or the REST API: POST .../actions/workflows/release-deploy.yml/dispatches).
+#
+#   release     tag a commit on main as release-YYYY-MM-DD.N (Pacific date), then deploy that tag
+#   deploy-tag  deploy an existing release tag (redeploy, or go back to an earlier release)
+#   rollback    undo the last deploy on the droplet
+#   status      what's deployed, recent deploys, gateway state
+#
+# The droplet only accepts these requests: the key in DEPLOY_SSH_KEY is limited to
+# scripts/deploy-gate.sh there. One-time setup: scripts/setup-actions-deploy.sh (see README).
+name: Release and deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [release, deploy-tag, rollback, status]
+        default: release
+      commit:
+        description: "release: commit on main to tag (empty = tip of main)"
+        required: false
+        default: ""
+      tag:
+        description: "deploy-tag: the release tag to deploy, e.g. release-2026-12-07.1"
+        required: false
+        default: ""
+
+# One deploy at a time; a queued one waits rather than cancelling a running deploy.
+concurrency:
+  group: deploy-droplet
+  cancel-in-progress: false
+
+permissions:
+  contents: write # to push the release tag
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ACTION: ${{ inputs.action }}
+      INPUT_COMMIT: ${{ inputs.commit }}
+      INPUT_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check the secrets are set
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST_KEY: ${{ secrets.DEPLOY_HOST_KEY }}
+          DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }}
+        run: |
+          missing=""
+          for s in DEPLOY_SSH_KEY DEPLOY_HOST_KEY DEPLOY_TARGET; do [ -n "${!s}" ] || missing="$missing $s"; done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repo secrets:$missing. Run scripts/setup-actions-deploy.sh on the droplet (see README)."
+            exit 1
+          fi
+
+      - name: Pick the release tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag_re='^release-[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+$'
+          case "$ACTION" in
+            release)
+              commit="$(git rev-parse --verify --quiet "${INPUT_COMMIT:-origin/main}^{commit}")" \
+                || { echo "::error::Unknown commit '$INPUT_COMMIT'."; exit 1; }
+              git merge-base --is-ancestor "$commit" origin/main \
+                || { echo "::error::$commit is not on main. Only commits on main can be released."; exit 1; }
+              day="$(TZ=America/Los_Angeles date +%F)"
+              n=1
+              while git rev-parse --verify --quiet "refs/tags/release-$day.$n" >/dev/null; do n=$((n+1)); done
+              tag="release-$day.$n"
+              prev="$(git describe --tags --abbrev=0 --match 'release-*' "$commit" 2>/dev/null || true)"
+              {
+                echo "$tag"
+                echo
+                if [ -n "$prev" ]; then
+                  echo "Changes since $prev:"
+                  git --no-pager log --oneline --no-decorate --no-merges "$prev..$commit"
+                else
+                  echo "First release."
+                fi
+              } > "$RUNNER_TEMP/tag-message"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git tag -a "$tag" -F "$RUNNER_TEMP/tag-message" "$commit"
+              git push origin "refs/tags/$tag"
+              echo "Tagged $commit as $tag"
+              ;;
+            deploy-tag)
+              tag="$INPUT_TAG"
+              [[ "$tag" =~ $tag_re ]] || { echo "::error::'$tag' is not a release tag (release-YYYY-MM-DD.N)."; exit 1; }
+              git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null || { echo "::error::No tag '$tag'."; exit 1; }
+              ;;
+            *) tag="" ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Run on the droplet
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST_KEY: ${{ secrets.DEPLOY_HOST_KEY }}
+          DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          host="${DEPLOY_TARGET#*@}"
+          printf '%s %s\n' "$host" "$DEPLOY_HOST_KEY" > "$RUNNER_TEMP/known_hosts"
+          case "$ACTION" in
+            release|deploy-tag) request="deploy $TAG" ;;
+            *) request="$ACTION" ;;
+          esac
+          echo "Requesting: $request"
+          set +e
+          ssh -i "$RUNNER_TEMP/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 "$DEPLOY_TARGET" "$request" 2>&1 | tee "$RUNNER_TEMP/out"
+          status=${PIPESTATUS[0]}
+          set -e
+          rm -f "$RUNNER_TEMP/deploy_key"
+          {
+            echo "### $ACTION ${TAG:+($TAG)}: $([ "$status" -eq 0 ] && echo succeeded || echo "failed (exit $status)")"
+            echo '```'
+            tail -n 60 "$RUNNER_TEMP/out"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

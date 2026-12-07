@@ -127,8 +127,12 @@ PowerShell, create it with `Set-Content .deploy-target 'user@your-hermes-host'`.
 It SSHes to that host and runs `scripts/deploy-remote.sh` in the plugin's clone there: fetch, check out the target, run
 `hermes plugins doctor --ci`, restart `hermes-gateway`, and check it stays up. If doctor fails it
 puts the old commit back without restarting; if the gateway doesn't come back it rolls back and
-restarts again. Deploys are logged in `.git/deploy-history` on the droplet. Changes to the SOUL
-snippet or config still need `/new` in each Telegram group.
+restarts again. Deploys are logged in `.git/deploy-history` on the droplet. After a good deploy
+(or rollback) it runs `hermes sessions refresh-prompts`, so every chat rebuilds its system prompt
+from the current SOUL.md, skills and plugins on its next message, history kept: no `/new` needed.
+Edit the SOUL before deploying and the same refresh picks it up. One limit: a chat keeps its pinned
+tool list, so a new tool is added but a changed description of an existing tool may only reach
+chats started after the deploy (or after `/new`).
 
 **One-time setup** (makes the droplet's plugin folder a git clone with a read-only deploy key):
 
@@ -140,6 +144,44 @@ The first run prints a public key: add it at
 <https://github.com/nolanfu/hermes-recall-plugin/settings/keys/new> with write access off, then run
 it again. It moves the old plain copy to `~/.hermes/plugin-backups/` and restarts
 nothing.
+
+## Releasing and deploying from GitHub (no terminal)
+
+The **Release and deploy** workflow (`.github/workflows/release-deploy.yml`) does the deploy above
+from GitHub, so it can be run from the Actions tab, the GitHub mobile app, or by Claude through the
+API. It only runs when started by hand. Actions:
+
+| Action | What it does |
+|---|---|
+| `release` | Tags a commit on main (default: tip of main) as `release-YYYY-MM-DD.N` (Pacific date, N counts up from 1), pushes the tag, deploys it |
+| `deploy-tag` | Deploys an existing release tag: redeploy, or go back to an earlier release |
+| `rollback` | Undoes the last deploy on the droplet |
+| `status` | What's deployed, recent deploys, gateway state |
+
+A release tag is pushed before its deploy, so a failed deploy leaves its tag behind; the next
+release just takes the next number. The run's summary shows the end of the droplet's output.
+
+**How it's locked down.** The workflow SSHes in with its own key, separate from the droplet's
+read-only GitHub deploy key. On the droplet, `~/.ssh/authorized_keys` lets that key do nothing but
+run `~/.local/bin/reasoning-recall-deploy-gate` (`restrict`: no shell, no port forwarding, no
+terminal). The gate accepts only `status`, `rollback` and `deploy <release tag>`, and only deploys a
+tag whose commit is on origin/main. It is a copy of `scripts/deploy-gate.sh` installed outside the
+plugin's clone, so a merged PR can't widen what the key may do. The droplet's host key is pinned in a
+secret, so the workflow won't talk to any other host.
+
+**One-time setup** (after `scripts/deploy --setup` has been done). Paste this on the droplet, as the
+user Hermes runs as (DigitalOcean's web console works):
+
+```bash
+cd ~/.hermes/plugins/reasoning_recall && git fetch -q origin && git show origin/main:scripts/setup-actions-deploy.sh | bash
+```
+
+It installs the gate, makes the key, authorizes it for the gate only, and prints three values. Add
+each as a secret at <https://github.com/nolanfu/hermes-recall-plugin/settings/secrets/actions>:
+`DEPLOY_TARGET` (`user@host`; a `~/.ssh/config` alias won't work on GitHub's runners),
+`DEPLOY_HOST_KEY` and `DEPLOY_SSH_KEY`. The private key isn't kept on the droplet. Run the setup
+again to rotate the key or to install a newer gate (the old key stops working). SSH must be reachable
+from GitHub's runners on port 22.
 
 ## Optional `<rationale>` block
 

@@ -7,8 +7,10 @@
 #   deploy-remote.sh --status    show the deployed commit, recent deploys and gateway state
 #
 # A deploy: fetch, check out the target (detached), run `hermes plugins doctor --ci`, restart
-# the gateway, check it stays up. If doctor or the restart fails, it puts the previous commit
-# back (and restarts again if it had already restarted) and exits non-zero.
+# the gateway, check it stays up, then ask Hermes to rebuild every session's system prompt on its
+# next turn (`hermes sessions refresh-prompts`, history kept), so nobody needs to send /new. If
+# doctor or the restart fails, it puts the previous commit back (and restarts again if it had
+# already restarted) and exits non-zero.
 #
 # Env overrides: HERMES_BIN, HERMES_GATEWAY_UNIT (default hermes-gateway), DEPLOY_SETTLE_SECONDS (8).
 
@@ -34,7 +36,7 @@ main() {
 
   case "${1:-}" in
     --status) status; return ;;
-    -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; return ;;
+    -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}"; return ;;
   esac
 
   if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
@@ -50,7 +52,7 @@ main() {
     label="rollback"
   else
     log "Fetching from GitHub"
-    git fetch --quiet --prune origin
+    git fetch --quiet --prune --tags origin
     target="$(git rev-parse --verify --quiet "${1:-origin/main}^{commit}")" \
       || die "unknown ref '${1:-origin/main}'."
     label="deploy"
@@ -80,8 +82,11 @@ main() {
   fi
 
   [[ "$target" == "$prev" ]] || printf '%s %s %s %s\n' "$(date -u +%FT%TZ)" "$prev" "$target" "$label" >> "$history"
+  log "Requesting a system prompt refresh for every session"
+  if ! "$hermes" sessions refresh-prompts; then
+    echo "    Prompt refresh failed. Send /new in each Telegram group to pick up prompt changes."
+  fi
   log "Done. Running $(git --no-pager log -1 --format='%h %s')"
-  echo "    If this changed the SOUL snippet or config, send /new in each Telegram group."
 }
 
 restart_and_check() {
@@ -99,6 +104,8 @@ restart_and_check() {
 
 status() {
   log "Deployed: $(git --no-pager log -1 --format='%h %s (%cr)')"
+  local tags; tags="$(git tag --points-at HEAD 'release-*' | tr '\n' ' ')"
+  [[ -z "$tags" ]] || echo "    release tag: $tags"
   git fetch --quiet origin 2>/dev/null && {
     local behind; behind="$(git rev-list --count HEAD..origin/main)"
     echo "    origin/main is $behind commit(s) ahead of the deployed commit"
