@@ -91,6 +91,11 @@ scripts/deploy --rollback   # undo the last deploy
 scripts/deploy origin/foo   # deploy a branch, tag or commit instead
 ```
 
+**On Windows**, use `scripts\deploy.cmd` with the same arguments (`scripts\deploy.cmd --status`,
+`scripts\deploy.cmd --setup`, and so on). It runs `scripts/deploy.ps1` through PowerShell and needs
+only the OpenSSH client that ships with Windows 10/11. `.deploy-target` works the same way; in
+PowerShell, create it with `Set-Content .deploy-target 'user@your-hermes-host'`.
+
 It SSHes to that host and runs `scripts/deploy-remote.sh` in the plugin's clone there: fetch, check out the target, run
 `hermes plugins doctor --ci`, restart `hermes-gateway`, and check it stays up. If doctor fails it
 puts the old commit back without restarting; if the gateway doesn't come back it rolls back and
