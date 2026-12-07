@@ -14,6 +14,7 @@ a small core patch (the `final_delivered` event) lives on the `nolanfu/hermes-ag
 | 3 | Link Telegram message IDs (needs the `final_delivered` core patch on the fork) | **done** |
 | 4 | Reply-to hint (`pre_gateway_dispatch`) | **done** |
 | 5 | Optional `<rationale>` block (`transform_llm_output`) | **done** |
+| 6 | Private notes: `<note>` blocks, put back into history (`llm_request` middleware), `hermes notes` | **done** |
 
 ## What step 1 records
 
@@ -38,7 +39,7 @@ Always scoped to the current platform and chat: a valid ID from another chat ret
 |---|---|
 | `message_id` | The turn behind one of the agent's replies (any chunk, once step 3 links IDs), or the turn for a message it was answering or chose not to answer |
 | `last_n` (1-10) | The agent's last N turns in this chat, newest first. Default 1 |
-| `query` | Full-text search over reply text, rationale and the inbound message |
+| `query` | Full-text search over reply text, rationale, private notes and the inbound message |
 | `include_silent` | With `last_n` / `query`, also return silent turns |
 | `detail` | `brief` (default, reasoning capped at 1,500 chars) or `full` (every step with tool calls, 6,000-char cap) |
 
@@ -63,6 +64,7 @@ plugins:
       settings:
         platforms: [telegram]   # platforms to record
         retention_days: 90      # prune older turns at startup; 0 keeps everything
+        hold_stream: true       # only the final, stripped reply is sent (see "Private notes")
 ```
 
 Check what was recorded:
@@ -119,8 +121,35 @@ Claude's thinking summaries are often one sentence or missing. Add the "Optional
 section of `docs/SOUL-snippet.md` to the agent's SOUL and the model ends each reply with
 `<rationale>…</rationale>`. The plugin strips it before the reply is stored or sent and saves it
 with the turn (`rationale`, searchable, returned by `recall_reasoning`). The strip is always on,
-so the block never leaks even if the SOUL line is removed later. Keep gateway streaming off
-(the default): a streamed reply reaches the chat before the strip runs.
+so the block never leaks even if the SOUL line is removed later. The transform registers with
+`hold_stream`, so while the plugin is loaded Hermes sends only the final, stripped reply: no token
+streaming, and no interim "commentary" messages the model writes between tool calls (the
+transform never sees those, so a note in them would leak). Set `hold_stream: false` in the plugin
+settings to get those back at that risk.
+
+## Private notes
+
+Add the "Private notes" section of `docs/SOUL-snippet.md` to the SOUL. The model can then write
+`<note>…</note>` anywhere in a reply: things to remember about the chat or the people in it.
+
+- **Strip and store.** The same `transform_llm_output` hook removes the notes before the reply is
+  stored or sent (a reply that was only notes becomes `[SILENT]`). The recorder saves them in the
+  `notes` table with the turn, along with `reply_hash`, a hash of the reply exactly as Hermes stored
+  it. Caps: 1,000 characters per note and 3 notes per reply, cut with a visible marker. An unclosed
+  `<note>` is left in the text as is.
+- **Put back.** An `llm_request` middleware runs on every provider request. It hashes each past
+  assistant reply in the outgoing history, finds the stored turn with the same hash in this
+  conversation (scoped by session key, so per chat, or per person with `group_sessions_per_user`),
+  and appends its notes to that message as
+  `<private_note written_at="2026-12-07 14:02 UTC">…</private_note>`. Identical replies ("ok") are
+  matched from the newest end. The current turn's messages are never touched, and the output is
+  deterministic, so the prompt cache prefix stays the same from one request to the next. Request
+  shapes: Anthropic Messages, OpenAI Chat Completions, Codex Responses; anything else passes through.
+- **Compaction.** Once a turn is summarized away, its notes stop coming back in history, but they stay
+  searchable through `recall_reasoning` (`private_notes` in results, and `query` covers them).
+- **Reading them.** `hermes notes` lists chats with notes; `hermes notes <chat_id>` prints a chat's
+  notes with the message each one answered (`--json`, `--limit N`, `--db PATH`). Pruned with turns
+  (`retention_days`, default 90).
 
 ## Notes
 
