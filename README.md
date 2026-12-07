@@ -74,7 +74,15 @@ sqlite3 ~/.hermes/plugin-data/reasoning_recall/reasoning_recall.db \
 
 ## Deploying to the droplet
 
-One command from your PC, in this repo, after merging to `main`:
+One command from your PC, in this repo, after merging to `main`. First tell it where Hermes runs,
+once: put your ssh destination (`user@host` or a `~/.ssh/config` alias) in `.deploy-target` in the
+repo root. That file is gitignored. `HERMES_DEPLOY_TARGET` overrides it.
+
+```bash
+echo 'user@your-hermes-host' > .deploy-target
+```
+
+Then:
 
 ```bash
 scripts/deploy              # deploy origin/main
@@ -83,8 +91,7 @@ scripts/deploy --rollback   # undo the last deploy
 scripts/deploy origin/foo   # deploy a branch, tag or commit instead
 ```
 
-It SSHes to `hermes@143.198.141.230` (override with `HERMES_SSH`) and runs
-`scripts/deploy-remote.sh` in the plugin's clone there: fetch, check out the target, run
+It SSHes to that host and runs `scripts/deploy-remote.sh` in the plugin's clone there: fetch, check out the target, run
 `hermes plugins doctor --ci`, restart `hermes-gateway`, and check it stays up. If doctor fails it
 puts the old commit back without restarting; if the gateway doesn't come back it rolls back and
 restarts again. Deploys are logged in `.git/deploy-history` on the droplet. Changes to the SOUL
@@ -93,12 +100,12 @@ snippet or config still need `/new` in each Telegram group.
 **One-time setup** (makes the droplet's plugin folder a git clone with a read-only deploy key):
 
 ```bash
-ssh hermes@143.198.141.230 bash -s < scripts/setup-droplet.sh
+scripts/deploy --setup
 ```
 
 The first run prints a public key: add it at
 <https://github.com/nolanfu/hermes-recall-plugin/settings/keys/new> with write access off, then run
-the same command again. It moves the old plain copy to `~/.hermes/plugin-backups/` and restarts
+it again. It moves the old plain copy to `~/.hermes/plugin-backups/` and restarts
 nothing.
 
 ## Optional `<rationale>` block

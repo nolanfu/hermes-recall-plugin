@@ -1,15 +1,36 @@
 #!/usr/bin/env bash
-# Run from your PC: deploys the plugin to the Hermes droplet in one command.
+# Run from your PC: deploys the plugin to your Hermes host in one command.
 #
 #   scripts/deploy              deploy origin/main (merge your PR first)
 #   scripts/deploy <ref>        deploy a branch/tag/commit, e.g. origin/my-branch
 #   scripts/deploy --rollback   undo the last deploy (running it twice redoes it)
 #   scripts/deploy --status     what's deployed, recent deploys, gateway state
+#   scripts/deploy --setup      one-time: make the host's plugin folder a git clone (see setup-droplet.sh)
 #
-# Set HERMES_SSH to change the target (default hermes@143.198.141.230).
+# Where to deploy (an ssh destination: user@host or a ~/.ssh/config alias), first found wins:
+#   1. $HERMES_DEPLOY_TARGET
+#   2. the first non-comment line of .deploy-target in the repo root (gitignored, so it stays local)
+# Optional: $HERMES_PLUGIN_DIR, the plugin path on the host relative to its home
+# (default .hermes/plugins/reasoning_recall).
 set -euo pipefail
-host="${HERMES_SSH:-hermes@143.198.141.230}"
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+target_file="$repo_root/.deploy-target"
+
+target="${HERMES_DEPLOY_TARGET:-}"
+if [[ -z "$target" && -f "$target_file" ]]; then
+  target="$(grep -v '^[[:space:]]*\(#\|$\)' "$target_file" | head -n1 | tr -d '[:space:]')"
+fi
+if [[ -z "$target" ]]; then
+  echo "deploy: no target. Put your ssh destination (e.g. user@host) in $target_file," >&2
+  echo "        or set HERMES_DEPLOY_TARGET." >&2
+  exit 1
+fi
+
+if [[ "${1:-}" == "--setup" ]]; then
+  exec ssh "$target" bash -s < "$repo_root/scripts/setup-droplet.sh"
+fi
+
 remote_dir="${HERMES_PLUGIN_DIR:-.hermes/plugins/reasoning_recall}"
 args=""
 for a in "$@"; do args+=" $(printf '%q' "$a")"; done
-exec ssh "$host" "bash $remote_dir/scripts/deploy-remote.sh$args"
+exec ssh "$target" "bash $(printf '%q' "$remote_dir")/scripts/deploy-remote.sh$args"

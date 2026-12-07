@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-time setup, run ON THE DROPLET as the hermes user. Safe to run again.
-# From your PC, inside this repo:   ssh hermes@143.198.141.230 bash -s < scripts/setup-droplet.sh
+# From your PC, inside this repo:   scripts/deploy --setup
 #
 # 1. Makes a read-only deploy key (~/.ssh/reasoning_recall_deploy) and prints it. Add it at
 #    https://github.com/nolanfu/hermes-recall-plugin/settings/keys (leave "Allow write access" off),
@@ -34,7 +34,7 @@ if ! GIT_SSH_COMMAND="$ssh_cmd" git ls-remote "$repo" HEAD >/dev/null 2>&1; then
   echo
   cat "$key.pub"
   echo
-  echo "Then run this script again."
+  echo "Then run scripts/deploy --setup again."
   exit 2
 fi
 
