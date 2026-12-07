@@ -15,6 +15,7 @@ a small core patch (the `final_delivered` event) lives on the `nolanfu/hermes-ag
 | 4 | Reply-to hint (`pre_gateway_dispatch`) | **done** |
 | 5 | Optional `<rationale>` block (`transform_llm_output`) | **done** |
 | 6 | Private notes: `<note>` blocks, put back into history (`llm_request` middleware), `hermes notes` | **done** |
+| 7 | `/why` command (no model call); recorded thinking never goes back to the model | **done** |
 
 ## What step 1 records
 
@@ -35,13 +36,38 @@ Tool args, tool results, inbound text and the reply go through Hermes's redactor
 
 Always scoped to the current platform and chat: a valid ID from another chat returns nothing.
 
+What the tool returns goes back to the model, so it carries only what the agent wrote as output:
+the reply, the message it answered, its `<rationale>`, its private notes, and the tools it called.
+**The recorded thinking is never returned.** Feeding a model its own past thinking and asking it
+to repeat it ("share the reasoning word for word", as the old SOUL line said) gets the request
+refused by Anthropic's API: "This request was blocked as it seems to violate Anthropic's Terms of
+Service restrictions on reverse engineering or duplicating model outputs." The thinking stays in the
+database for `/why` and `hermes notes`, which make no model call.
+
 | Argument | Behavior |
 |---|---|
 | `message_id` | The turn behind one of the agent's replies (any chunk, once step 3 links IDs), or the turn for a message it was answering or chose not to answer |
 | `last_n` (1-10) | The agent's last N turns in this chat, newest first. Default 1 |
 | `query` | Full-text search over reply text, rationale, private notes and the inbound message |
 | `include_silent` | With `last_n` / `query`, also return silent turns |
-| `detail` | `brief` (default, reasoning capped at 1,500 chars) or `full` (every step with tool calls, 6,000-char cap) |
+| `detail` | `brief` (default: tool names only) or `full` (every step's tool calls with args and result previews, and interim text; 6,000-char cap) |
+
+## `/why`: read the record in the chat
+
+`/why` reads the database and replies with plain text. **No model sees the request or the reply.**
+
+| Send | Shows |
+|---|---|
+| `/why` | The agent's latest turn in this chat |
+| `/why` as a reply to a bot message (or to a message it skipped) | That message's turn |
+| `/why 5002` | The turn behind Telegram message 5002 |
+| `/why deploy friday` | The latest turn whose reply, notes, rationale or inbound message match |
+
+Each answer gives the message the agent was answering, its reply, its notes, its rationale, and the
+recorded thinking (capped at 1,000 characters). It posts in the chat where it was typed, so in a
+group everyone there sees the notes. To limit who can run it, use Hermes's slash-command gate in the
+platform's `extra:` block (`allow_admin_from`, plus `user_allowed_commands` for everyone else; see
+Hermes's slash-command docs). With no gate, anyone the bot answers can run it.
 
 Hermes's Tool Search defers plugin tools by default, so the model first finds
 `recall_reasoning` through `tool_search` (two extra calls per lookup). Set
